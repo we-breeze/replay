@@ -52,6 +52,9 @@ Count application events after parsing and handling them. Use occurrence
 numbers starting at one for each site and stream. When polling a wait in a
 `tokio::select!` loop, keep the pinned Future for the whole logical wait.
 Dropping it cancels the wait.
+A controller may keep a wait pending so the application's competing
+branch can cancel it. Use `sleep(key, duration)` when the caller has a
+duration and `sleep_until(key, deadline)` when it has an existing deadline.
 
 The release affects this Future. The application still executes its original
 code after it returns. In a Replay build, a socket or controller failure

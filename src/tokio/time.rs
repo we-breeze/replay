@@ -3,9 +3,9 @@
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]
 use std::ffi::OsStr;
-use std::io;
 #[cfg(brz_replay_timer)]
 use std::path::Path;
+use std::{io, time::Duration};
 
 #[cfg(brz_replay_timer)]
 const BUILD_SOCKET: &str = env!("BRZ_REPLAY_TIMER_SOCKET");
@@ -20,6 +20,15 @@ pub struct TimerKey<'a> {
     pub occurrence: u64,
     /// Last application input ordinal processed by Target. Zero denotes no input.
     pub consumed_through: u64,
+}
+
+/// Wait for a duration with the same Replay and cancellation behavior as
+/// [`sleep_until`].
+pub async fn sleep(key: TimerKey<'_>, duration: Duration) -> io::Result<()> {
+    let deadline = Instant::now().checked_add(duration).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "timer duration is too large")
+    })?;
+    sleep_until(key, deadline).await
 }
 
 /// Wait until the Tokio deadline. Builds with `BRZ_REPLAY_TIMER_SOCKET` set

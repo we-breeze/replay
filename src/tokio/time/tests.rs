@@ -35,6 +35,14 @@ async fn ordinary_build_waits_until_the_tokio_deadline() {
     assert!(Instant::now() >= deadline);
 }
 
+#[cfg(not(brz_replay_timer))]
+#[::tokio::test(start_paused = true)]
+async fn duration_wait_uses_the_original_tokio_interval() {
+    let started = Instant::now();
+    sleep(key(), Duration::from_secs(1)).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(1));
+}
+
 #[cfg(brz_replay_timer)]
 #[test]
 fn replay_build_uses_its_socket_unless_overridden_at_runtime() {
