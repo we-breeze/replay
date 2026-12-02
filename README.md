@@ -55,6 +55,9 @@ Dropping it cancels the wait.
 A controller may keep a wait pending so the application's competing
 branch can cancel it. Use `sleep(key, duration)` when the caller has a
 duration and `sleep_until(key, deadline)` when it has an existing deadline.
+Registration includes the remaining time until the original Tokio deadline,
+rounded up to microseconds. A fast Session controller can use that delay to
+wake the task on the recording's clock when there is no explicit timer plan.
 
 The release affects this Future. The application still executes its original
 code after it returns. In a Replay build, a socket or controller failure

@@ -66,16 +66,25 @@ pub async fn sleep_until_on(socket: &Path, key: TimerKey<'_>, deadline: Instant)
     use crate::wire::{self, End, Outcome, Registration, VERSION};
     use ::tokio::{io::BufReader, net::UnixStream};
 
-    let registration = Registration {
+    let mut registration = Registration {
         version: VERSION,
         case_id: key.case_id.into(),
         site: key.site.into(),
         stream: key.stream.into(),
         occurrence: key.occurrence,
         consumed_through: key.consumed_through,
+        delay_micros: None,
     };
     registration.validate()?;
     let mut connection = BufReader::new(UnixStream::connect(socket).await?);
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    registration.delay_micros = Some(
+        remaining
+            .as_nanos()
+            .div_ceil(1_000)
+            .try_into()
+            .unwrap_or(u64::MAX),
+    );
     wire::write_frame(connection.get_mut(), &registration).await?;
     match wire::read_frame(&mut connection).await? {
         Outcome::Wake => wire::write_frame(connection.get_mut(), &End::End).await,

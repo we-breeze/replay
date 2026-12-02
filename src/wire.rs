@@ -16,6 +16,9 @@ pub struct Registration {
     pub stream: String,
     pub occurrence: u64,
     pub consumed_through: u64,
+    /// Remaining time at registration. Older clients omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_micros: Option<u64>,
 }
 
 impl Registration {

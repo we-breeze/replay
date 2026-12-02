@@ -107,6 +107,32 @@ async fn wall_clock_response_preserves_the_original_deadline() {
 }
 
 #[cfg(all(brz_replay_timer, unix))]
+#[::tokio::test(start_paused = true)]
+async fn registration_rounds_remaining_time_up_and_reports_expired_deadlines() {
+    let (_directory, path, listener) = socket();
+    let now = Instant::now();
+    for (deadline, micros) in [
+        (now + Duration::from_nanos(1_001), 2),
+        (now - Duration::from_secs(1), 0),
+    ] {
+        let (result, ()) = ::tokio::join!(sleep_until_on(&path, key(), deadline), async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let registration: Registration = wire::read_frame(&mut stream).await.unwrap();
+            assert_eq!(registration.delay_micros, Some(micros));
+            wire::write_frame(stream.get_mut(), &Outcome::Wake)
+                .await
+                .unwrap();
+            assert_eq!(
+                wire::read_frame::<End>(&mut stream).await.unwrap(),
+                End::End
+            );
+        });
+        result.unwrap();
+    }
+}
+
+#[cfg(all(brz_replay_timer, unix))]
 #[::tokio::test]
 async fn dropping_the_wait_closes_the_connection_without_an_end_receipt() {
     let (_directory, path, listener) = socket();
