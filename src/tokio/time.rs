@@ -1,5 +1,8 @@
 //! Tokio waits that can be controlled by Replay.
 
+mod deadline;
+pub use deadline::{Deadline, DeadlineError};
+
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]
 use std::ffi::OsStr;

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 #[cfg(all(brz_replay_timer, unix))]
-fn socket() -> (tempfile::TempDir, PathBuf, UnixListener) {
+pub(super) fn socket() -> (tempfile::TempDir, PathBuf, UnixListener) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("timer.sock");
     let listener = UnixListener::bind(&path).unwrap();

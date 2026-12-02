@@ -62,3 +62,31 @@ wake the task on the recording's clock when there is no explicit timer plan.
 The release affects this Future. The application still executes its original
 code after it returns. In a Replay build, a socket or controller failure
 returns an I/O error.
+
+A managed Session deadline can guard several operations in sequence or at
+the same time. Give the SDK a stable timer site, a logical stream and the
+original absolute Tokio deadline. The SDK counts occurrences per site and
+stream. Keep one handle for the lifetime of the operation being protected.
+
+```rust
+use brz_replay::tokio::time::{Deadline, DeadlineError};
+use std::future::Future;
+use tokio::time::Instant;
+
+async fn run_with_lease<T>(
+    resource_key: &str,
+    lease_expires: Instant,
+    caller_limit: Instant,
+    operation: impl Future<Output = T>,
+) -> Result<T, DeadlineError> {
+    let lease = Deadline::until("lease.expiry", Some(resource_key), lease_expires);
+    lease.timeout_at(caller_limit, operation).await
+}
+```
+
+An earlier caller limit keeps its own Tokio clock. Dropping an individual
+operation leaves the shared deadline active. Dropping the handle cancels the
+registration. Calling `cancel()` also releases it and restores the original
+Tokio deadline. The `remaining(limit)` method returns `None` while a logical
+deadline is pending and its remaining Source time is unknown. Passing
+`None` for the stream uses Tokio even in a Replay build.
