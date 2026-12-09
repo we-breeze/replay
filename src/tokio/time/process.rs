@@ -1,9 +1,9 @@
-//! Replay waits for a process-owned task.
+//! Replay sleeps scoped to application tasks.
 
 use std::{future::Future, time::Duration};
 
 #[cfg(brz_replay_timer)]
-use std::{cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
 use ::tokio::time::Instant;
 
@@ -38,6 +38,16 @@ pub fn sleep_for_process(
     stream: impl ToString,
     duration: Duration,
 ) -> impl Future<Output = ()> {
+    sleep_in_scope(Some(Cow::Borrowed("session")), site, stream, duration)
+}
+
+#[cfg(brz_replay_timer)]
+fn sleep_in_scope(
+    case_id: Option<Cow<'static, str>>,
+    site: &'static str,
+    stream: impl ToString,
+    duration: Duration,
+) -> impl Future<Output = ()> {
     let deadline = Instant::now().checked_add(duration);
     let stream = stream.to_string();
     async move {
@@ -45,12 +55,16 @@ pub fn sleep_for_process(
             ::tokio::time::sleep(duration).await;
             return;
         };
-        let Some(occurrence) = next_occurrence(site, &stream) else {
-            tracing::warn!(site, "Replay process sleep is outside an SDK task");
+        let Some(case_id) = case_id else {
             ::tokio::time::sleep_until(deadline).await;
             return;
         };
-        sleep_with_fallback(site, &stream, occurrence, deadline).await;
+        let Some(occurrence) = next_occurrence(site, &stream) else {
+            tracing::warn!(site, "Replay sleep is outside an SDK task");
+            ::tokio::time::sleep_until(deadline).await;
+            return;
+        };
+        sleep_with_fallback(&case_id, site, &stream, occurrence, deadline).await;
     }
 }
 
@@ -64,16 +78,46 @@ pub fn sleep_for_process(
     ::tokio::time::sleep(duration)
 }
 
-async fn sleep_with_fallback(site: &str, stream: &str, occurrence: u64, deadline: Instant) {
+#[doc(hidden)]
+#[cfg(brz_replay_timer)]
+pub fn sleep_for_request(
+    site: &'static str,
+    stream: impl ToString,
+    duration: Duration,
+) -> impl Future<Output = ()> {
+    let case = crate::context::active_case_id()
+        .ok()
+        .flatten()
+        .map(|case| Cow::Owned(case.to_string()));
+    sleep_in_scope(case, site, stream, duration)
+}
+
+#[doc(hidden)]
+#[cfg(not(brz_replay_timer))]
+pub fn sleep_for_request(
+    _site: &'static str,
+    _stream: impl ToString,
+    duration: Duration,
+) -> ::tokio::time::Sleep {
+    ::tokio::time::sleep(duration)
+}
+
+async fn sleep_with_fallback(
+    case_id: &str,
+    site: &str,
+    stream: &str,
+    occurrence: u64,
+    deadline: Instant,
+) {
     let key = TimerKey {
-        case_id: "session",
+        case_id,
         site,
         stream,
         occurrence,
         consumed_through: 0,
     };
     if let Err(error) = sleep_until(key, deadline).await {
-        tracing::warn!(%error, site, stream, "Replay process timer will use its Tokio deadline");
+        tracing::warn!(%error, site, stream, "Replay timer will use its Tokio deadline");
         ::tokio::time::sleep_until(deadline).await;
     }
 }
@@ -107,7 +151,14 @@ impl ProcessTimer {
                 return;
             };
             self.occurrence += 1;
-            sleep_with_fallback(self.site, &self.stream, self.occurrence, deadline).await;
+            sleep_with_fallback(
+                "session",
+                self.site,
+                &self.stream,
+                self.occurrence,
+                deadline,
+            )
+            .await;
         }
     }
 }
@@ -125,6 +176,18 @@ macro_rules! process_sleep {
     };
     ($timer:expr, tokio::time::sleep($duration:expr) $(,)?) => {
         ($timer).sleep($duration)
+    };
+}
+
+/// Mark a Tokio sleep owned by the active Replay request.
+///
+/// The SDK uses the request Case and the current task's wait occurrence.
+/// Response producers can use this macro when their HTTP server propagates
+/// the request context into the producer task.
+#[macro_export]
+macro_rules! request_sleep {
+    ($site:expr, $stream:expr, tokio::time::sleep($duration:expr) $(,)?) => {
+        $crate::tokio::time::sleep_for_request($site, $stream, $duration)
     };
 }
 

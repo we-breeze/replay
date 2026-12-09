@@ -7,7 +7,7 @@ pub use process::ProcessTimer;
 #[cfg(brz_replay_timer)]
 pub(crate) use process::with_process_timers;
 #[doc(hidden)]
-pub use process::{poll_stream, sleep_for_process};
+pub use process::{poll_stream, sleep_for_process, sleep_for_request};
 
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]
