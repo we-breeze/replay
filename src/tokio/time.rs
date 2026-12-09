@@ -1,7 +1,9 @@
 //! Tokio waits that can be controlled by Replay.
 
 mod deadline;
+mod process;
 pub use deadline::{Deadline, DeadlineError};
+pub use process::ProcessTimer;
 
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]
