@@ -35,16 +35,23 @@ pub async fn scope<T>(context: &Context, future: impl Future<Output = T>) -> T {
     ACTIVE.scope(context.clone(), future).await
 }
 
+/// Capture a distinct child context for use with a task supervisor such as `JoinSet`.
+pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
+    let context = ACTIVE.try_with(Context::child_task).ok();
+    async move {
+        match context {
+            Some(context) => ACTIVE.scope(context, future).await,
+            None => future.await,
+        }
+    }
+}
+
 /// Start a distinct task under the active context when present.
 pub fn spawn<T>(future: impl Future<Output = T> + Send + 'static) -> tokio::task::JoinHandle<T>
 where
     T: Send + 'static,
 {
-    if let Ok(context) = ACTIVE.try_with(Context::child_task) {
-        tokio::spawn(ACTIVE.scope(context, future))
-    } else {
-        tokio::spawn(future)
-    }
+    tokio::spawn(child(future))
 }
 
 /// Metadata allocated once for an actual dependency command.
@@ -107,6 +114,21 @@ mod tests {
             assert_ne!(next_operation.operation_id, parent.operation_id);
         })
         .await;
+        assert!(Operation::current().is_none());
+    }
+
+    #[tokio::test]
+    async fn supervised_task_captures_context_before_it_is_spawned() {
+        let case = ContextId::new_v4();
+        let context = for_case(&Context::request(), case.to_string().as_bytes()).unwrap();
+        let mut jobs = tokio::task::JoinSet::new();
+        scope(&context, async {
+            jobs.spawn(child(async { Operation::current().unwrap() }));
+        })
+        .await;
+        let operation = jobs.join_next().await.unwrap().unwrap();
+        assert_eq!(operation.scope, Scope::Case(case));
+        assert_ne!(Some(operation.task_id), context.task_id());
         assert!(Operation::current().is_none());
     }
 
