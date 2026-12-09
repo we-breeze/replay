@@ -1,6 +1,6 @@
 [package]
 name = "brz-replay"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 repository = "https://github.com/we-breeze/replay"
 description = "Replay-controlled Tokio waits for Target applications"
@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 brz-ctx = { version = "0.1.2", features = ["tokio"] }
+brz-ds = { version = "0.0.9", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

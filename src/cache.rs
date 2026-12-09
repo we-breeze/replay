@@ -1,6 +1,8 @@
 //! Replay decisions for in-process cache operations. Cached values remain in Target.
 
-use std::io;
+use std::{future::Future, io, pin::Pin};
+
+use brz_ds::{CacheController, CacheOperation};
 
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +56,14 @@ impl CacheReplay {
             }));
         }
         Ok(None)
+    }
+
+    /// Install Source decisions on a `brz_ds::LocalCache` at Target startup.
+    pub fn controller<K: Serialize + Sync>(
+        self,
+        name: &'static str,
+    ) -> Box<dyn CacheController<K>> {
+        Box::new(Controller { replay: self, name })
     }
 
     /// Wait for the matching Source operation in this cache and key's order.
@@ -122,6 +132,52 @@ impl CachePermit {
             let _ = applied;
             match self.disabled {}
         }
+    }
+}
+
+struct Controller {
+    replay: CacheReplay,
+    name: &'static str,
+}
+
+impl<K: Serialize + Sync> CacheController<K> for Controller {
+    fn begin<'a>(
+        &'a self,
+        key: &'a K,
+        operation: CacheOperation,
+    ) -> Pin<Box<dyn Future<Output = io::Result<Box<dyn brz_ds::CachePermit>>> + Send + 'a>> {
+        Box::pin(async move {
+            let operation = match operation {
+                CacheOperation::Lookup => CacheRequest::Lookup {},
+                CacheOperation::Write(ttl) => CacheRequest::Write {
+                    ttl_ms: ttl.as_millis().try_into().map_err(io::Error::other)?,
+                },
+                CacheOperation::Invalidate => CacheRequest::Invalidate {},
+            };
+            let permit = self.replay.begin(self.name, key, operation).await?;
+            Ok(Box::new(permit) as Box<dyn brz_ds::CachePermit>)
+        })
+    }
+}
+
+impl brz_ds::CachePermit for CachePermit {
+    fn decision(&self) -> brz_ds::CacheDecision {
+        match CachePermit::decision(self) {
+            CacheDecision::Hit {} => brz_ds::CacheDecision::Hit,
+            CacheDecision::Miss { joined_inflight } => {
+                brz_ds::CacheDecision::Miss { joined_inflight }
+            }
+            CacheDecision::Write { .. } | CacheDecision::Invalidate {} => {
+                brz_ds::CacheDecision::Apply
+            }
+        }
+    }
+
+    fn complete(
+        self: Box<Self>,
+        applied: bool,
+    ) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
+        Box::pin(self.acknowledge(applied))
     }
 }
 
