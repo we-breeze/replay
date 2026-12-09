@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "brz-replay"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "brz-ctx",
  "brz-ds",

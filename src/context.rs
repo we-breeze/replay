@@ -54,7 +54,7 @@ pub fn process() -> Context {
 /// Start the main application future in the process Replay scope.
 pub async fn run<T>(future: impl Future<Output = T>) -> T {
     #[cfg(brz_replay_timer)]
-    return scope(&process(), future).await;
+    return crate::tokio::time::with_process_timers(scope(&process(), future)).await;
     #[cfg(not(brz_replay_timer))]
     future.await
 }
@@ -73,7 +73,7 @@ pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
     let context = Context::with_current(Context::child_task);
     async move {
         match context {
-            Some(context) => context.scope(future).await,
+            Some(context) => crate::tokio::time::with_process_timers(context.scope(future)).await,
             None => future.await,
         }
     }

@@ -2,9 +2,81 @@
 
 use std::{future::Future, time::Duration};
 
+#[cfg(brz_replay_timer)]
+use std::{cell::RefCell, collections::HashMap};
+
 use ::tokio::time::Instant;
 
 use super::{TimerKey, sleep_until};
+
+#[cfg(brz_replay_timer)]
+::tokio::task_local! {
+    static OCCURRENCES: RefCell<HashMap<(&'static str, String), u64>>;
+}
+
+#[cfg(brz_replay_timer)]
+pub(crate) async fn with_process_timers<F: Future>(future: F) -> F::Output {
+    OCCURRENCES.scope(RefCell::default(), future).await
+}
+
+#[cfg(brz_replay_timer)]
+fn next_occurrence(site: &'static str, stream: &str) -> Option<u64> {
+    OCCURRENCES
+        .try_with(|occurrences| {
+            let mut occurrences = occurrences.borrow_mut();
+            let count = occurrences.entry((site, stream.to_owned())).or_default();
+            *count += 1;
+            *count
+        })
+        .ok()
+}
+
+#[doc(hidden)]
+#[cfg(brz_replay_timer)]
+pub fn sleep_for_process(
+    site: &'static str,
+    stream: impl ToString,
+    duration: Duration,
+) -> impl Future<Output = ()> {
+    let deadline = Instant::now().checked_add(duration);
+    let stream = stream.to_string();
+    async move {
+        let Some(deadline) = deadline else {
+            ::tokio::time::sleep(duration).await;
+            return;
+        };
+        let Some(occurrence) = next_occurrence(site, &stream) else {
+            tracing::warn!(site, "Replay process sleep is outside an SDK task");
+            ::tokio::time::sleep_until(deadline).await;
+            return;
+        };
+        sleep_with_fallback(site, &stream, occurrence, deadline).await;
+    }
+}
+
+#[doc(hidden)]
+#[cfg(not(brz_replay_timer))]
+pub fn sleep_for_process(
+    _site: &'static str,
+    _stream: impl ToString,
+    duration: Duration,
+) -> ::tokio::time::Sleep {
+    ::tokio::time::sleep(duration)
+}
+
+async fn sleep_with_fallback(site: &str, stream: &str, occurrence: u64, deadline: Instant) {
+    let key = TimerKey {
+        case_id: "session",
+        site,
+        stream,
+        occurrence,
+        consumed_through: 0,
+    };
+    if let Err(error) = sleep_until(key, deadline).await {
+        tracing::warn!(%error, site, stream, "Replay process timer will use its Tokio deadline");
+        ::tokio::time::sleep_until(deadline).await;
+    }
+}
 
 /// A timer for one background task at a stable wait site.
 ///
@@ -35,31 +107,22 @@ impl ProcessTimer {
                 return;
             };
             self.occurrence += 1;
-            let key = TimerKey {
-                case_id: "session",
-                site: self.site,
-                stream: &self.stream,
-                occurrence: self.occurrence,
-                consumed_through: 0,
-            };
-            if let Err(error) = sleep_until(key, deadline).await {
-                tracing::warn!(
-                    %error,
-                    site = key.site,
-                    stream = key.stream,
-                    "Replay process timer will use its Tokio deadline"
-                );
-                ::tokio::time::sleep_until(deadline).await;
-            }
+            sleep_with_fallback(self.site, &self.stream, self.occurrence, deadline).await;
         }
     }
 }
 
-/// Mark a Tokio sleep as Replay-controlled for the given process timer.
+/// Mark a Tokio sleep as Replay-controlled. Give the wait a stable site
+/// and stream in a task started with `context::spawn` or `context::run`.
+/// The SDK counts these waits per task. An explicit process timer can also
+/// be supplied to manage the lifetime of the counter yourself.
 ///
 /// The expansion returns a future. Await it or pin it for use in a select loop.
 #[macro_export]
 macro_rules! process_sleep {
+    ($site:expr, $stream:expr, tokio::time::sleep($duration:expr) $(,)?) => {
+        $crate::tokio::time::sleep_for_process($site, $stream, $duration)
+    };
     ($timer:expr, tokio::time::sleep($duration:expr) $(,)?) => {
         ($timer).sleep($duration)
     };
@@ -152,4 +215,24 @@ mod tests {
         ::tokio::pin!(delayed);
         assert_eq!(delayed.next().await, Some(started + Duration::from_secs(6)));
     }
+}
+
+#[cfg(all(test, brz_replay_timer))]
+#[::tokio::test]
+async fn each_sdk_task_has_its_own_process_wait_counts() {
+    const SITE: &str = "recovery.scan";
+    assert_eq!(next_occurrence(SITE, "a"), None);
+    crate::context::run(async {
+        assert_eq!(next_occurrence(SITE, "a"), Some(1));
+        assert_eq!(next_occurrence(SITE, "a"), Some(2));
+        assert_eq!(next_occurrence(SITE, "b"), Some(1));
+
+        let child = crate::context::spawn(async {
+            (next_occurrence(SITE, "a"), next_occurrence(SITE, "b"))
+        });
+        assert_eq!(child.await.unwrap(), (Some(1), Some(1)));
+        assert_eq!(next_occurrence(SITE, "a"), Some(3));
+    })
+    .await;
+    assert_eq!(next_occurrence(SITE, "a"), None);
 }

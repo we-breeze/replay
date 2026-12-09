@@ -4,8 +4,10 @@ mod deadline;
 mod process;
 pub use deadline::{Deadline, DeadlineError};
 pub use process::ProcessTimer;
+#[cfg(brz_replay_timer)]
+pub(crate) use process::with_process_timers;
 #[doc(hidden)]
-pub use process::poll_stream;
+pub use process::{poll_stream, sleep_for_process};
 
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]

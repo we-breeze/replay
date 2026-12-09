@@ -24,22 +24,17 @@ build. A Replay binary uses its compiled-in path unless a nonempty runtime
 setting overrides it. The engine can release a registered wait or direct it to
 use its original Tokio deadline.
 
-For process-owned polling, keep one timer per worker. Use a stable site and
-worker identifier across executions. The macro marks the wait controlled by
-Replay, and the SDK manages its occurrence number and Tokio fallback.
+Mark a process-owned sleep in a task started with `context::spawn` or
+`context::run`. Keep the site and stream identifiers stable across executions.
+The SDK counts occurrences in that task and falls back to the original Tokio
+deadline if the timer controller is unavailable.
 
 ```rust
-use brz_replay::process_sleep;
-use brz_replay::tokio::time::ProcessTimer;
-use std::time::Duration;
-
-async fn wait_for_recovery_poll(timer: &mut ProcessTimer) {
-    process_sleep!(timer, tokio::time::sleep(Duration::from_secs(1))).await;
-}
+brz_replay::process_sleep!("recovery.poll", worker_id, tokio::time::sleep(interval)).await;
 ```
 
-Create the timer once with `ProcessTimer::new("recovery.poll", worker_id)`.
-Keep one pinned future per wait when using `tokio::select!`.
+Keep one pinned future per wait when using `tokio::select!`. An explicit
+`ProcessTimer` can manage the counter lifetime outside an SDK task.
 
 Use `process_poll!` to keep the timer and the first-poll state in the SDK:
 
