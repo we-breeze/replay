@@ -90,3 +90,12 @@ registration. Calling `cancel()` also releases it and restores the original
 Tokio deadline. The `remaining(limit)` method returns `None` while a logical
 deadline is pending and its remaining Source time is unknown. Passing
 `None` for the stream uses Tokio even in a Replay build.
+
+## Request and task context
+
+Enable the `context` feature in Replay builds. Use `context::for_case` at the
+managed HTTP ingress and `context::process` for startup or standalone tasks.
+`context::scope` carries that explicit `brz_ctx::Context` through the request
+future. Use `context::spawn` for child work that belongs to the request.
+A Redis adapter writes `Operation::redis_prefix` and its command together on
+the same wire and waits for the command's normal reply.
