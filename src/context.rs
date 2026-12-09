@@ -2,10 +2,13 @@
 
 use std::{future::Future, io};
 
-use brz_ctx::{Context, ContextId};
+use brz_ctx::Context;
+#[cfg(brz_replay_timer)]
+use brz_ctx::ContextId;
 
 pub const CASE_ID_HEADER: &str = "x-traffic-e2e-case-id";
 
+#[cfg(brz_replay_timer)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scope {
     Case(ContextId),
@@ -13,6 +16,7 @@ enum Scope {
 }
 
 /// Attach the case supplied by the managed Replay HTTP ingress.
+#[cfg(brz_replay_timer)]
 pub fn for_case(context: &Context, case: &[u8]) -> io::Result<Context> {
     let case = ContextId::try_parse_ascii(case)
         .ok()
@@ -21,17 +25,38 @@ pub fn for_case(context: &Context, case: &[u8]) -> io::Result<Context> {
     Ok(context.with_value(Scope::Case(case)))
 }
 
+/// Ordinary builds preserve the inbound application context.
+#[cfg(not(brz_replay_timer))]
+pub fn for_case(context: &Context, _case: &[u8]) -> io::Result<Context> {
+    Ok(context.clone())
+}
+
 /// Mark a process task such as application startup.
 pub fn process() -> Context {
-    Context::process().with_value(Scope::Process)
+    #[cfg(brz_replay_timer)]
+    return Context::process().with_value(Scope::Process);
+    #[cfg(not(brz_replay_timer))]
+    Context::default()
+}
+
+/// Start the main application future in the process Replay scope.
+pub async fn run<T>(future: impl Future<Output = T>) -> T {
+    #[cfg(brz_replay_timer)]
+    return scope(&process(), future).await;
+    #[cfg(not(brz_replay_timer))]
+    future.await
 }
 
 /// Share an explicit context with library calls made while polling the future.
-pub async fn scope<T>(context: &Context, future: impl Future<Output = T>) -> T {
-    context.scope(future).await
+pub async fn scope<T>(_context: &Context, future: impl Future<Output = T>) -> T {
+    #[cfg(brz_replay_timer)]
+    return _context.scope(future).await;
+    #[cfg(not(brz_replay_timer))]
+    future.await
 }
 
 /// Capture a distinct child context for use with a task supervisor such as `JoinSet`.
+#[cfg(brz_replay_timer)]
 pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
     let context = Context::with_current(Context::child_task);
     async move {
@@ -40,6 +65,12 @@ pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
             None => future.await,
         }
     }
+}
+
+/// Return the original future in an ordinary build.
+#[cfg(not(brz_replay_timer))]
+pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
+    future
 }
 
 /// Start a distinct task under the active context when present.
@@ -51,12 +82,14 @@ where
 }
 
 /// Metadata allocated once for an actual dependency command.
+#[cfg(brz_replay_timer)]
 pub struct Operation {
     scope: Scope,
     task_id: ContextId,
     operation_id: ContextId,
 }
 
+#[cfg(brz_replay_timer)]
 impl Operation {
     pub fn new(context: &Context) -> Option<Self> {
         Some(Self {
@@ -90,7 +123,40 @@ impl Operation {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(brz_replay_timer))]
+pub struct Operation(std::convert::Infallible);
+
+#[cfg(not(brz_replay_timer))]
+impl Operation {
+    pub fn new(_context: &Context) -> Option<Self> {
+        None
+    }
+
+    pub fn current() -> Option<Self> {
+        None
+    }
+
+    pub fn redis_prefix(&self) -> Vec<u8> {
+        match self.0 {}
+    }
+}
+
+#[cfg(all(test, not(brz_replay_timer)))]
+#[tokio::test]
+async fn ordinary_build_runs_tasks_without_a_replay_operation() {
+    let context = for_case(&Context::request(), b"ignored").unwrap();
+    assert!(Operation::new(&context).is_none());
+    run(async {
+        assert!(
+            spawn(async { Operation::current().is_none() })
+                .await
+                .unwrap()
+        );
+    })
+    .await;
+}
+
+#[cfg(all(test, brz_replay_timer))]
 mod tests {
     use super::*;
 
