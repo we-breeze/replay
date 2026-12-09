@@ -1,8 +1,6 @@
 //! Clock samples for elapsed-time decisions during an inbound request.
 
-use std::time::Duration;
-#[cfg(brz_replay_timer)]
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use brz_ctx::Context;
 use tokio::time::Instant;
@@ -29,6 +27,14 @@ pub fn with_source_timestamp(context: Context, timestamp: &[u8]) -> Context {
     context
 }
 
+/// Return the recorded ingress time of the active Replay request.
+pub fn source_timestamp() -> Option<SystemTime> {
+    #[cfg(brz_replay_timer)]
+    return Context::with_current(|ctx| ctx.get::<SourceTime>().map(|time| time.0)).flatten();
+    #[cfg(not(brz_replay_timer))]
+    None
+}
+
 /// A sample of the active request clock, or the local monotonic clock when the
 /// request has no Source time. This clock measures age and does not drive waits.
 #[derive(Clone, Copy, Debug)]
@@ -44,9 +50,8 @@ enum Reading {
 impl ClockInstant {
     pub fn now() -> Self {
         #[cfg(brz_replay_timer)]
-        if let Some(Some(timestamp)) = Context::with_current(|ctx| ctx.get::<SourceTime>().copied())
-        {
-            return Self(Reading::Source(timestamp.0));
+        if let Some(timestamp) = source_timestamp() {
+            return Self(Reading::Source(timestamp));
         }
         Self(Reading::Local(Instant::now()))
     }
