@@ -65,6 +65,46 @@ macro_rules! process_sleep {
     };
 }
 
+/// Build the stream used by the process polling macro.
+#[doc(hidden)]
+pub fn poll_stream<F, Fut, T>(
+    site: &'static str,
+    stream: impl ToString,
+    interval: Duration,
+    first_immediate: bool,
+    poll: F,
+) -> impl futures_util::Stream<Item = T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = T>,
+{
+    let timer = ProcessTimer::new(site, stream);
+    futures_util::stream::unfold(
+        (first_immediate, timer, poll),
+        move |(immediate, mut timer, mut poll)| async move {
+            if !immediate {
+                timer.sleep(interval).await;
+            }
+            Some((poll().await, (false, timer, poll)))
+        },
+    )
+}
+
+/// Create a process-owned polling stream with one timer per worker.
+///
+/// Each wait begins after the previous poll finishes. The first poll runs
+/// immediately by default. Prefix the arguments with `after_delay,` to
+/// wait before the first poll as well.
+#[macro_export]
+macro_rules! process_poll {
+    (after_delay, $site:expr, $stream:expr, tokio::time::sleep($duration:expr), $poll:expr $(,)?) => {
+        $crate::tokio::time::poll_stream($site, $stream, $duration, false, $poll)
+    };
+    ($site:expr, $stream:expr, tokio::time::sleep($duration:expr), $poll:expr $(,)?) => {
+        $crate::tokio::time::poll_stream($site, $stream, $duration, true, $poll)
+    };
+}
+
 #[cfg(all(test, not(brz_replay_timer)))]
 mod tests {
     use super::*;
@@ -81,5 +121,35 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::from_secs(3));
         assert_eq!(first.occurrence, 2);
         assert_eq!(second.occurrence, 1);
+    }
+
+    #[::tokio::test(start_paused = true)]
+    async fn polling_keeps_the_first_poll_choice_and_waits_after_completion() {
+        use futures_util::StreamExt;
+
+        let started = Instant::now();
+        let interval = Duration::from_secs(2);
+        let polls = crate::process_poll!(
+            "recovery.scan",
+            17,
+            tokio::time::sleep(interval),
+            || async {
+                ::tokio::time::sleep(Duration::from_secs(1)).await;
+                Instant::now()
+            }
+        );
+        ::tokio::pin!(polls);
+        assert_eq!(polls.next().await, Some(started + Duration::from_secs(1)));
+        assert_eq!(polls.next().await, Some(started + Duration::from_secs(4)));
+
+        let delayed = crate::process_poll!(
+            after_delay,
+            "recovery.scan",
+            18,
+            tokio::time::sleep(interval),
+            || async { Instant::now() },
+        );
+        ::tokio::pin!(delayed);
+        assert_eq!(delayed.next().await, Some(started + Duration::from_secs(6)));
     }
 }

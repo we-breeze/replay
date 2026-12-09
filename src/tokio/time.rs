@@ -4,6 +4,8 @@ mod deadline;
 mod process;
 pub use deadline::{Deadline, DeadlineError};
 pub use process::ProcessTimer;
+#[doc(hidden)]
+pub use process::poll_stream;
 
 use ::tokio::time::Instant;
 #[cfg(brz_replay_timer)]

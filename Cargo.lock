@@ -46,11 +46,12 @@ dependencies = [
 
 [[package]]
 name = "brz-replay"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "brz-ctx",
  "brz-ds",
  "chrono",
+ "futures-util",
  "serde",
  "serde_json",
  "sha2",

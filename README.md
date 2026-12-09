@@ -41,6 +41,20 @@ async fn wait_for_recovery_poll(timer: &mut ProcessTimer) {
 Create the timer once with `ProcessTimer::new("recovery.poll", worker_id)`.
 Keep one pinned future per wait when using `tokio::select!`.
 
+Use `process_poll!` to keep the timer and the first-poll state in the SDK:
+
+```rust
+let scans = brz_replay::process_poll!(
+    "recovery.poll",
+    worker_id,
+    tokio::time::sleep(interval),
+    || inbox.outstanding(),
+);
+```
+
+The first scan runs immediately. Use `after_delay,` as the first macro
+argument when the worker should wait before its first scan.
+
 ```rust
 use brz_replay::tokio::time::{TimerKey, sleep_until};
 use std::time::Duration;
