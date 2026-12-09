@@ -12,10 +12,6 @@ enum Scope {
     Process,
 }
 
-tokio::task_local! {
-    static ACTIVE: Context;
-}
-
 /// Attach the case supplied by the managed Replay HTTP ingress.
 pub fn for_case(context: &Context, case: &[u8]) -> io::Result<Context> {
     let case = ContextId::try_parse_ascii(case)
@@ -32,15 +28,15 @@ pub fn process() -> Context {
 
 /// Share an explicit context with library calls made while polling the future.
 pub async fn scope<T>(context: &Context, future: impl Future<Output = T>) -> T {
-    ACTIVE.scope(context.clone(), future).await
+    context.scope(future).await
 }
 
 /// Capture a distinct child context for use with a task supervisor such as `JoinSet`.
 pub fn child<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
-    let context = ACTIVE.try_with(Context::child_task).ok();
+    let context = Context::with_current(Context::child_task);
     async move {
         match context {
-            Some(context) => ACTIVE.scope(context, future).await,
+            Some(context) => context.scope(future).await,
             None => future.await,
         }
     }
@@ -71,7 +67,7 @@ impl Operation {
     }
 
     pub fn current() -> Option<Self> {
-        ACTIVE.try_with(Self::new).ok().flatten()
+        Context::with_current(Self::new).flatten()
     }
 
     /// RESP2 prefix for the next Redis command on the same connection.

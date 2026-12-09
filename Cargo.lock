@@ -19,16 +19,17 @@ dependencies = [
 
 [[package]]
 name = "brz-ctx"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f6776c17780edf98fd83b139098d529a6e7b9f671f46013f3e1d2e9e6ab7408"
+checksum = "bc6ba11b6ae8b7b910870d357dd02ff37c0e85c4235e08397fc5f9a94a626c5b"
 dependencies = [
+ "tokio",
  "uuid",
 ]
 
 [[package]]
 name = "brz-replay"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "brz-ctx",
  "serde",
