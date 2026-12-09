@@ -15,6 +15,18 @@ enum Scope {
     Process,
 }
 
+#[cfg(brz_replay_timer)]
+pub(crate) fn active_case_id() -> io::Result<Option<ContextId>> {
+    match Context::with_current(|context| context.get::<Scope>().copied()).flatten() {
+        Some(Scope::Case(case)) => Ok(Some(case)),
+        Some(Scope::Process) => Ok(None),
+        None => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "missing Replay scope",
+        )),
+    }
+}
+
 /// Attach the case supplied by the managed Replay HTTP ingress.
 #[cfg(brz_replay_timer)]
 pub fn for_case(context: &Context, case: &[u8]) -> io::Result<Context> {
