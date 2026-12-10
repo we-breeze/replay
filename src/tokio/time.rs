@@ -2,8 +2,14 @@
 
 mod deadline;
 mod process;
+#[cfg(not(brz_replay_timer))]
+#[doc(hidden)]
+pub use ::tokio::time::timeout as native_timeout;
 pub use deadline::{Deadline, DeadlineError};
 pub use process::ProcessTimer;
+#[cfg(brz_replay_timer)]
+#[doc(hidden)]
+pub use process::timeout_for_request;
 #[cfg(brz_replay_timer)]
 pub(crate) use process::with_process_timers;
 #[doc(hidden)]

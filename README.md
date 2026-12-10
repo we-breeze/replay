@@ -117,6 +117,19 @@ Tokio deadline. The `remaining(limit)` method returns `None` while a logical
 deadline is pending and its remaining Source time is unknown. Passing
 `None` for the stream uses Tokio even in a Replay build.
 
+Use `request_timeout!` to mark the existing deadline of a Case-owned operation.
+Set the same stable site and stream on the Source timer event. Normal builds
+retain the original Tokio timeout and its error type.
+
+```rust
+let response = brz_replay::request_timeout!(
+    "executor.archive",
+    "request",
+    tokio::time::timeout(duration, send_archive()),
+)
+.await??;
+```
+
 ## Request and task context
 
 Use `context::for_case` at the managed HTTP ingress and `context::run` to start

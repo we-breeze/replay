@@ -191,6 +191,39 @@ macro_rules! request_sleep {
     };
 }
 
+#[doc(hidden)]
+#[cfg(brz_replay_timer)]
+pub async fn timeout_for_request<F: Future>(
+    site: &'static str,
+    stream: impl ToString,
+    duration: Duration,
+    future: F,
+) -> Result<F::Output, super::DeadlineError> {
+    ::tokio::select! {
+        biased;
+        result = future => Ok(result),
+        () = sleep_for_request(site, stream, duration) => Err(super::DeadlineError::Elapsed),
+    }
+}
+
+/// Mark one request-owned Tokio deadline for recorded registration, wake or
+/// cancellation. Ordinary builds use Tokio's original timeout future.
+#[cfg(brz_replay_timer)]
+#[macro_export]
+macro_rules! request_timeout {
+    ($site:expr, $stream:expr, tokio::time::timeout($duration:expr, $future:expr) $(,)?) => {
+        $crate::tokio::time::timeout_for_request($site, $stream, $duration, $future)
+    };
+}
+
+#[cfg(not(brz_replay_timer))]
+#[macro_export]
+macro_rules! request_timeout {
+    ($site:expr, $stream:expr, tokio::time::timeout($duration:expr, $future:expr) $(,)?) => {
+        $crate::tokio::time::native_timeout($duration, $future)
+    };
+}
+
 /// Build the stream used by the process polling macro.
 #[doc(hidden)]
 pub fn poll_stream<F, Fut, T>(
@@ -298,4 +331,24 @@ async fn each_sdk_task_has_its_own_process_wait_counts() {
     })
     .await;
     assert_eq!(next_occurrence(SITE, "a"), None);
+}
+
+#[cfg(all(test, brz_replay_timer))]
+#[::tokio::test]
+async fn each_ingress_case_has_its_own_timer_occurrence_counter() {
+    use brz_ctx::{Context, ContextId};
+
+    for _ in 0..2 {
+        let id = ContextId::new_v4().to_string();
+        let context = crate::context::for_case(&Context::request(), id.as_bytes()).unwrap();
+        crate::context::scope(&context, async {
+            assert_eq!(next_occurrence("request", "stream"), Some(1));
+            crate::context::scope(&context, async {
+                assert_eq!(next_occurrence("request", "stream"), Some(2));
+            })
+            .await;
+        })
+        .await;
+    }
+    assert_eq!(next_occurrence("request", "stream"), None);
 }

@@ -1,6 +1,6 @@
 [package]
 name = "brz-replay"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 repository = "https://github.com/we-breeze/replay"
 description = "Replay-controlled Tokio waits for Target applications"

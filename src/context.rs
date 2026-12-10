@@ -62,7 +62,16 @@ pub async fn run<T>(future: impl Future<Output = T>) -> T {
 /// Share an explicit context with library calls made while polling the future.
 pub async fn scope<T>(_context: &Context, future: impl Future<Output = T>) -> T {
     #[cfg(brz_replay_timer)]
-    return _context.scope(future).await;
+    {
+        let is_request = matches!(_context.get::<Scope>(), Some(Scope::Case(_)));
+        let inherits_task =
+            Context::with_current(|current| current.task_id() == _context.task_id())
+                .unwrap_or(false);
+        if is_request && !inherits_task {
+            return crate::tokio::time::with_process_timers(_context.scope(future)).await;
+        }
+        return _context.scope(future).await;
+    }
     #[cfg(not(brz_replay_timer))]
     future.await
 }
