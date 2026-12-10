@@ -115,6 +115,19 @@ impl Operation {
         Context::with_current(Self::new).flatten()
     }
 
+    /// HTTP metadata containing the engine's scope, task ID and operation ID.
+    pub fn http_metadata(&self) -> String {
+        let Self {
+            scope,
+            task_id,
+            operation_id,
+        } = self;
+        match scope {
+            Scope::Case(case) => format!("{case} {task_id} {operation_id}"),
+            Scope::Process => format!("- {task_id} {operation_id}"),
+        }
+    }
+
     /// RESP2 prefix for the next Redis command on the same connection.
     pub fn redis_prefix(&self) -> Vec<u8> {
         let case = match self.scope {
@@ -146,6 +159,10 @@ impl Operation {
 
     pub fn current() -> Option<Self> {
         None
+    }
+
+    pub fn http_metadata(&self) -> String {
+        match self.0 {}
     }
 
     pub fn redis_prefix(&self) -> Vec<u8> {
