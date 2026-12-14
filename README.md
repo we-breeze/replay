@@ -139,3 +139,20 @@ Ordinary builds run the original futures and produce no dependency metadata.
 future. Use `context::spawn` for child work that belongs to the request.
 A Redis adapter writes `Operation::redis_prefix` and its command together on
 the same wire and waits for the command's normal reply.
+
+## Replaying scheduled jobs
+
+Enable the `scheduler` feature for an application using `brz-schedule`.
+Create one `scheduler::ReplayJobs::from_environment()` for the registry and
+the worker. When `provider()` returns a provider, use it for schedule
+registration, submission and worker claims. Skip the local scheduler tick.
+Use `replay.scope(&ctx.job_id, async { ... }).await` around the handler to
+associate outbound operations and nested submissions with that delivery.
+Use a process context for startup submissions. Keep business locks and
+database calls on their normal providers.
+
+The managed engine supplies the socket at runtime. Ordinary builds and
+environments without the socket return no replay provider. In replay, claims
+wait for recorded starts, including already queued work. The adapter checks
+completion against the recorded outcome. It does not emulate broker storage,
+lease timing or the queue's deduplication algorithm.

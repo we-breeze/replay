@@ -18,3 +18,6 @@ pub mod tokio {
 #[doc(hidden)]
 #[cfg(brz_replay_timer)]
 pub mod wire;
+
+#[cfg(feature = "scheduler")]
+pub mod scheduler;
