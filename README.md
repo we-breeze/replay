@@ -140,6 +140,15 @@ future. Use `context::spawn` for child work that belongs to the request.
 A Redis adapter writes `Operation::redis_prefix` and its command together on
 the same wire and waits for the command's normal reply.
 
+For a long-lived process task, supply its full Source path once around the
+worker loop. Replay waits for registration before polling the worker, and
+ordinary builds just await it. This starts a fresh process context even when
+called from a request. Keep request-owned work in the request context.
+
+```rust
+brz_replay::context::named("search.recovery/channel:42", worker()).await?;
+```
+
 ## Replaying scheduled jobs
 
 Enable the `scheduler` feature for an application using `brz-schedule`.

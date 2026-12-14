@@ -6,6 +6,12 @@ use brz_ctx::Context;
 #[cfg(brz_replay_timer)]
 use brz_ctx::ContextId;
 
+#[cfg(all(brz_replay_timer, unix))]
+mod registration;
+
+#[cfg(all(brz_replay_timer, unix, feature = "scheduler"))]
+pub(crate) use registration::register;
+
 pub const CASE_ID_HEADER: &str = "x-traffic-e2e-case-id";
 
 #[cfg(brz_replay_timer)]
@@ -57,6 +63,29 @@ pub async fn run<T>(future: impl Future<Output = T>) -> T {
     return crate::tokio::time::with_process_timers(scope(&process(), future)).await;
     #[cfg(not(brz_replay_timer))]
     future.await
+}
+
+/// Run an independent process task under its full recorded path.
+///
+/// Replay registers a fresh process task before polling the future. A failed
+/// registration returns an error without starting the task. Use [`spawn`] for
+/// children that inherit a request. Ordinary builds just await the future.
+pub async fn named<T>(path: &str, future: impl Future<Output = T>) -> io::Result<T> {
+    #[cfg(all(brz_replay_timer, unix))]
+    return registration::named_on(registration::socket().as_path(), path, future).await;
+    #[cfg(all(brz_replay_timer, not(unix)))]
+    {
+        let _ = (path, future);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Replay task registration requires Unix sockets",
+        ))
+    }
+    #[cfg(not(brz_replay_timer))]
+    {
+        let _ = path;
+        Ok(future.await)
+    }
 }
 
 /// Share an explicit context with library calls made while polling the future.
@@ -184,6 +213,11 @@ impl Operation {
 async fn ordinary_build_runs_tasks_without_a_replay_operation() {
     let context = for_case(&Context::request(), b"ignored").unwrap();
     assert!(Operation::new(&context).is_none());
+    assert!(
+        named("worker", async { Operation::current().is_none() })
+            .await
+            .unwrap()
+    );
     run(async {
         assert!(
             spawn(async { Operation::current().is_none() })

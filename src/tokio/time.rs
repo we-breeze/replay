@@ -67,7 +67,7 @@ pub async fn sleep_until(key: TimerKey<'_>, deadline: Instant) -> io::Result<()>
 }
 
 #[cfg(brz_replay_timer)]
-fn timer_socket_path(override_path: Option<&OsStr>) -> &Path {
+pub(crate) fn timer_socket_path(override_path: Option<&OsStr>) -> &Path {
     Path::new(
         override_path
             .filter(|path| !path.is_empty())

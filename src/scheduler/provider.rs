@@ -1,4 +1,4 @@
-use crate::{context, wire};
+use crate::context;
 use async_trait::async_trait;
 use brz_ctx::Context;
 use brz_schedule::{
@@ -88,24 +88,13 @@ impl ReplayJobProvider {
 
 // Bind before handing a job to the Worker. A redelivery is a new task.
 async fn bind(case: Option<&str>, token: &str) -> Result<Context> {
-    let (ctx, scope) = match case {
-        Some(id) => (
-            context::for_case(&context::process(), id.as_bytes()).map_err(failure)?,
-            json!({"kind":"case","case_id":id}),
-        ),
-        None => (context::process(), json!({"kind":"process"})),
+    let ctx = match case {
+        Some(id) => context::for_case(&context::process(), id.as_bytes()).map_err(failure)?,
+        None => context::process(),
     };
-    let path = std::env::var_os(crate::TIMER_SOCKET_ENV)
-        .unwrap_or_else(|| env!("BRZ_REPLAY_TIMER_SOCKET").into());
-    let mut stream = UnixStream::connect(path).await.map_err(failure)?;
-    let task_id = ctx.task_id().ok_or(Error::OwnershipLost)?.to_string();
-    wire::write_frame(&mut stream,&json!({"version":1,"task":{"scope":scope,"path":format!("scheduler/{token}"),"task_id":task_id}})).await.map_err(failure)?;
-    let reply: Value = wire::read_frame(&mut BufReader::new(stream))
+    context::register(&ctx, &format!("scheduler/{token}"))
         .await
         .map_err(failure)?;
-    if reply["outcome"] != "registered" {
-        return Err(failure("task binding rejected"));
-    }
     Ok(ctx.with_value(Parent(token.to_owned())))
 }
 
