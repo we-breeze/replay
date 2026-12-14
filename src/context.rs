@@ -131,6 +131,11 @@ where
     tokio::spawn(child(future))
 }
 
+/// Unnamed children retain a distinct local task ID while their I/O belongs
+/// to the closest registered worker in the same scope.
+#[cfg(brz_replay_timer)]
+struct RegisteredOwner(Scope, ContextId);
+
 /// Metadata allocated once for an actual dependency command.
 #[cfg(brz_replay_timer)]
 pub struct Operation {
@@ -142,9 +147,14 @@ pub struct Operation {
 #[cfg(brz_replay_timer)]
 impl Operation {
     pub fn new(context: &Context) -> Option<Self> {
+        let scope = *context.get::<Scope>()?;
+        let task_id = match context.get::<RegisteredOwner>() {
+            Some(owner) if owner.0 == scope => owner.1,
+            _ => context.task_id()?,
+        };
         Some(Self {
-            scope: *context.get::<Scope>()?,
-            task_id: context.task_id()?,
+            scope,
+            task_id,
             operation_id: ContextId::new_v4(),
         })
     }

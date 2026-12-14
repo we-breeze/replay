@@ -92,7 +92,7 @@ async fn bind(case: Option<&str>, token: &str) -> Result<Context> {
         Some(id) => context::for_case(&context::process(), id.as_bytes()).map_err(failure)?,
         None => context::process(),
     };
-    context::register(&ctx, &format!("scheduler/{token}"))
+    let ctx = context::register(&ctx, &format!("scheduler/{token}"))
         .await
         .map_err(failure)?;
     Ok(ctx.with_value(Parent(token.to_owned())))

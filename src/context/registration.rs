@@ -51,37 +51,34 @@ pub(super) async fn named_on<T>(
     future: impl Future<Output = T>,
 ) -> io::Result<T> {
     let context = process();
-    register_on(socket, &context, path).await?;
+    let context = register_on(socket, &context, path).await?;
     Ok(with_process_timers(context.scope(future)).await)
 }
 
 #[cfg(feature = "scheduler")]
-pub(crate) async fn register(context: &Context, path: &str) -> io::Result<()> {
+pub(crate) async fn register(context: &Context, path: &str) -> io::Result<Context> {
     register_on(&socket(), context, path).await
 }
 
-async fn register_on(socket: &Path, context: &Context, path: &str) -> io::Result<()> {
-    let scope = match context.get::<Scope>() {
-        Some(Scope::Case(case)) => TaskScope::Case {
+async fn register_on(socket: &Path, context: &Context, path: &str) -> io::Result<Context> {
+    let current = context
+        .get::<Scope>()
+        .copied()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing Replay scope"))?;
+    let scope = match current {
+        Scope::Case(case) => TaskScope::Case {
             case_id: case.to_string(),
         },
-        Some(Scope::Process) => TaskScope::Process,
-        None => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "missing Replay scope",
-            ));
-        }
+        Scope::Process => TaskScope::Process,
     };
     let task_id = context
         .task_id()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing Replay task ID"))?
-        .to_string();
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing Replay task ID"))?;
     let frame = Registration {
         version: wire::VERSION,
         task: Task {
             scope,
-            task_id,
+            task_id: task_id.to_string(),
             path,
         },
     };
@@ -89,7 +86,7 @@ async fn register_on(socket: &Path, context: &Context, path: &str) -> io::Result
         let mut stream = UnixStream::connect(socket).await?;
         wire::write_frame(&mut stream, &frame).await?;
         match wire::read_frame(&mut BufReader::new(stream)).await? {
-            Reply::Registered => Ok(()),
+            Reply::Registered => Ok(context.with_value(super::RegisteredOwner(current, task_id))),
             Reply::Error { message } => Err(io::Error::other(message)),
         }
     })
@@ -133,6 +130,35 @@ mod tests {
             assert_eq!(frame,json!({"version":1,"task":{"scope":{"kind":"process"},"task_id":worker.task_id.to_string(),"path":"worker/channel:42"}}));
             assert_eq!(Some(Operation::current().unwrap().task_id),case.task_id());
         }).await;
+    }
+
+    #[tokio::test]
+    async fn nested_work_uses_registered_owner_without_leaking_to_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("task.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (result, _) = tokio::join!(
+            named_on(&socket, "service", async {
+                let parent = Operation::current().unwrap();
+                context::spawn(context::child(async move {
+                    let local = Context::with_current(Clone::clone).unwrap();
+                    let child = Operation::current().unwrap();
+                    assert_ne!(local.task_id(), Some(parent.task_id));
+                    assert_eq!(child.task_id, parent.task_id);
+                    assert_ne!(child.operation_id, parent.operation_id);
+                    let other =
+                        context::for_case(&local, b"12345678-1234-1234-1234-123456789abc").unwrap();
+                    assert_eq!(
+                        Some(Operation::new(&other).unwrap().task_id),
+                        local.task_id()
+                    );
+                }))
+                .await
+                .unwrap();
+            }),
+            accept(listener, json!({"outcome":"registered"}))
+        );
+        result.unwrap();
     }
 
     #[tokio::test]
