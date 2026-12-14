@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "brz-replay"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "async-trait",
  "brz-ctx",
@@ -84,9 +84,9 @@ dependencies = [
 
 [[package]]
 name = "brz-schedule"
-version = "0.0.4"
+version = "0.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "427066f2615e5f6d4e71f4c4638f5ddd2beee09e3633a13c0be66441a185e22b"
+checksum = "903cdd85ab7d4de758310a8b61e01dd4ba3fbe4fc087673a822d377efb6cba4a"
 dependencies = [
  "async-trait",
  "chrono",
