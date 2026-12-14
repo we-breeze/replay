@@ -68,6 +68,48 @@ impl ClockInstant {
     }
 }
 
+/// Wall time for date-based decisions in background jobs. Managed Replay
+/// samples the last delivered event. This clock never schedules Tokio waits.
+pub async fn process_now() -> std::io::Result<SystemTime> {
+    #[cfg(not(brz_replay_timer))]
+    return Ok(SystemTime::now());
+    #[cfg(brz_replay_timer)]
+    {
+        let path = std::env::var_os(crate::TIMER_SOCKET_ENV);
+        let socket = crate::tokio::time::timer_socket_path(path.as_deref());
+        tokio::time::timeout(Duration::from_secs(5), session_time(socket)).await?
+    }
+}
+
+#[cfg(brz_replay_timer)]
+async fn session_time(socket: &std::path::Path) -> std::io::Result<SystemTime> {
+    use crate::wire;
+    use tokio::{io::BufReader, net::UnixStream};
+    #[derive(serde::Serialize)]
+    struct Sample {
+        version: u16,
+        clock: &'static str,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Reading {
+        unix_micros: u64,
+    }
+    let mut stream = UnixStream::connect(socket).await?;
+    wire::write_frame(
+        &mut stream,
+        &Sample {
+            version: wire::VERSION,
+            clock: "session",
+        },
+    )
+    .await?;
+    let reading: Reading = wire::read_frame(&mut BufReader::new(stream)).await?;
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_micros(reading.unix_micros))
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid Replay clock"))
+}
+
 #[cfg(all(test, brz_replay_timer))]
 mod tests {
     use super::*;
@@ -85,5 +127,23 @@ mod tests {
         );
         assert_eq!(stored.checked_duration_since(now), None);
         assert_eq!(ClockInstant::now().checked_duration_since(stored), None);
+    }
+
+    #[tokio::test]
+    async fn background_clock_uses_session_time() -> std::io::Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("clock.sock");
+        let listener = tokio::net::UnixListener::bind(&path)?;
+        let server = async {
+            let (mut stream, _) = listener.accept().await?;
+            let mut line = String::new();
+            BufReader::new(&mut stream).read_line(&mut line).await?;
+            assert_eq!(line.trim(), r#"{"version":1,"clock":"session"}"#);
+            stream.write_all(b"{\"unix_micros\":1234567}\n").await
+        };
+        let (at, ()) = tokio::try_join!(session_time(&path), server)?;
+        assert_eq!(at, SystemTime::UNIX_EPOCH + Duration::from_micros(1234567));
+        Ok(())
     }
 }
