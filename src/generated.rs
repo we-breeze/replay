@@ -17,6 +17,49 @@ pub async fn now(site: &str) -> io::Result<chrono::DateTime<chrono::Utc>> {
     }
 }
 
+// A clock read provides an instant. Comparing two machines' readings cannot
+// validate a generator, so Replay never calls the live clock here.
+macro_rules! clock {
+    ($name:ident, $ty:ty) => {
+        pub async fn $name(site: &str, read: impl FnOnce() -> $ty) -> io::Result<$ty> {
+            #[cfg(not(brz_replay_timer))]
+            {
+                let _ = site;
+                Ok(read())
+            }
+            #[cfg(brz_replay_timer)]
+            {
+                let _ = read;
+                transport::read(site, stringify!($name), || None).await
+            }
+        }
+    };
+}
+clock!(unix_seconds, i64);
+clock!(unix_millis, i64);
+clock!(unix_micros, i64);
+clock!(rfc3339, String);
+
+/// Fractional seconds from e.g. Python time.time(). Parse the original
+/// decimal representation once, without quantizing it to microseconds.
+pub async fn unix_seconds_f64(site: &str, read: impl FnOnce() -> f64) -> io::Result<f64> {
+    #[cfg(not(brz_replay_timer))]
+    {
+        let _ = site;
+        Ok(read())
+    }
+    #[cfg(brz_replay_timer)]
+    {
+        let _ = read;
+        let value = transport::read::<String>(site, "unix_seconds_f64", || None).await?;
+        value
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid fractional seconds"))
+    }
+}
+
 macro_rules! sample {
     ($name:ident, $ty:ty) => {
         #[doc = concat!("Generate one ",stringify!($name)," candidate. Replay checks its format, then returns the Source value. Use a side-effect-free generator.")]
@@ -175,6 +218,10 @@ mod transport {
 #[cfg(all(test, not(brz_replay_timer)))]
 #[tokio::test]
 async fn native_calls_the_generator_once() {
+    assert_eq!(unix_seconds("s", || 123).await.unwrap(), 123);
+    assert_eq!(unix_millis("ms", || 123456).await.unwrap(), 123456);
+    assert_eq!(unix_micros("us", || 123456789).await.unwrap(), 123456789);
+    assert_eq!(unix_seconds_f64("sec", || 123.5).await.unwrap(), 123.5);
     let mut calls = 0;
     assert_eq!(
         integer("example", || {
@@ -191,6 +238,11 @@ async fn native_calls_the_generator_once() {
 #[cfg(all(test, brz_replay_timer, unix))]
 #[tokio::test]
 async fn replay_cannot_fall_back_when_context_is_missing() {
+    assert!(
+        unix_seconds_f64("example", || panic!("must not read clock"))
+            .await
+            .is_err()
+    );
     assert!(
         text("example", || panic!("must not generate"))
             .await
