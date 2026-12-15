@@ -1,4 +1,4 @@
-//! Explicit samples of non-secret input. A Replay error never runs the fallback.
+//! Explicit samples of non-secret input. Replay checks the candidate and returns the recorded input.
 use std::io;
 
 /// UTC wall clock, with the microsecond precision of the recorded Source.
@@ -11,7 +11,7 @@ pub async fn now(site: &str) -> io::Result<chrono::DateTime<chrono::Utc>> {
     }
     #[cfg(brz_replay_timer)]
     {
-        let micros = transport::read::<i64>(site, "unix_micros").await?;
+        let micros = transport::read::<i64>(site, "unix_micros", || None).await?;
         chrono::DateTime::from_timestamp_micros(micros)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid generated time"))
     }
@@ -19,7 +19,7 @@ pub async fn now(site: &str) -> io::Result<chrono::DateTime<chrono::Utc>> {
 
 macro_rules! sample {
     ($name:ident, $ty:ty) => {
-        #[doc = concat!("Consume a recorded ",stringify!($name)," or run the native generator in ordinary builds.")]
+        #[doc = concat!("Generate one ",stringify!($name)," candidate. Replay checks its format, then returns the Source value. Use a side-effect-free generator.")]
         pub async fn $name(site: &str, generate: impl FnOnce() -> $ty) -> io::Result<$ty> {
             #[cfg(not(brz_replay_timer))]
             {
@@ -28,8 +28,7 @@ macro_rules! sample {
             }
             #[cfg(brz_replay_timer)]
             {
-                let _ = generate;
-                transport::read(site, stringify!($name)).await
+                transport::read(site, stringify!($name), || Some(generate().to_string())).await
             }
         }
     };
@@ -50,6 +49,8 @@ mod transport {
         scope: Scope,
         task_id: String,
         format: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate: Option<String>,
     }
 
     #[derive(Serialize)]
@@ -67,9 +68,13 @@ mod transport {
     }
 
     #[cfg(unix)]
-    pub(super) async fn read<T: DeserializeOwned>(site: &str, format: &str) -> io::Result<T> {
+    pub(super) async fn read<T: DeserializeOwned>(
+        site: &str,
+        format: &str,
+        candidate: impl FnOnce() -> Option<String>,
+    ) -> io::Result<T> {
         use crate::{context, tokio::time::timer_socket_path, wire};
-        use tokio::{io::BufReader, net::UnixStream, time::timeout};
+
         let task_id = context::Operation::current()
             .ok_or_else(|| {
                 io::Error::new(
@@ -90,10 +95,22 @@ mod transport {
             scope,
             task_id,
             format,
+            candidate: candidate(),
         };
         let socket = std::env::var_os(crate::TIMER_SOCKET_ENV);
+        exchange(timer_socket_path(socket.as_deref()), request).await
+    }
+
+    #[cfg(unix)]
+    async fn exchange<T: DeserializeOwned>(
+        socket: &std::path::Path,
+        request: Request<'_>,
+    ) -> io::Result<T> {
+        use crate::wire;
+        use tokio::{io::BufReader, net::UnixStream, time::timeout};
+        let format = request.format;
         timeout(std::time::Duration::from_secs(5), async {
-            let mut stream = UnixStream::connect(timer_socket_path(socket.as_deref())).await?;
+            let mut stream = UnixStream::connect(socket).await?;
             wire::write_frame(&mut stream, &request).await?;
             match wire::read_frame::<Response<T>>(&mut BufReader::new(stream)).await? {
                 Response::Input {
@@ -110,8 +127,44 @@ mod transport {
         .await?
     }
 
+    #[cfg(all(test, unix))]
+    #[tokio::test]
+    async fn exchanges_a_candidate_for_the_recorded_value() -> io::Result<()> {
+        use crate::wire;
+        use tokio::{io::BufReader, net::UnixListener};
+        let dir = tempfile::tempdir()?;
+        let socket = dir.path().join("generated.sock");
+        let server = UnixListener::bind(&socket)?;
+        let serve = async {
+            let (mut stream, _) = server.accept().await?;
+            let request: serde_json::Value =
+                wire::read_frame(&mut BufReader::new(&mut stream)).await?;
+            assert_eq!(request["candidate"], "abc");
+            wire::write_frame(
+                &mut stream,
+                &serde_json::json!({"format":"text","value":"def"}),
+            )
+            .await
+        };
+        let request = Request {
+            version: 1,
+            generated_value: "task.id",
+            scope: Scope::Process,
+            task_id: "00000000-0000-4000-8000-000000000001".into(),
+            format: "text",
+            candidate: Some("abc".into()),
+        };
+        let ((), actual) = tokio::try_join!(serve, exchange::<String>(&socket, request))?;
+        assert_eq!(actual, "def");
+        Ok(())
+    }
+
     #[cfg(not(unix))]
-    pub(super) async fn read<T: DeserializeOwned>(_: &str, _: &str) -> io::Result<T> {
+    pub(super) async fn read<T: DeserializeOwned>(
+        _: &str,
+        _: &str,
+        _: impl FnOnce() -> Option<String>,
+    ) -> io::Result<T> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "generated input Replay requires Unix sockets",
