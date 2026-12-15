@@ -159,6 +159,10 @@ impl Operation {
         })
     }
 
+    pub(crate) fn owner_id(&self) -> String {
+        self.task_id.to_string()
+    }
+
     pub fn current() -> Option<Self> {
         Context::with_current(Self::new).flatten()
     }

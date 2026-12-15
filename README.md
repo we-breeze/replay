@@ -165,3 +165,13 @@ environments without the socket return no replay provider. In replay, claims
 wait for recorded starts, including already queued work. The adapter checks
 completion against the recorded outcome. It does not emulate broker storage,
 lease timing or the queue's deduplication algorithm.
+
+### Explicit generated inputs
+
+Within a registered task or Case scope, use `generated::now("jobs.cutoff").await?`
+for an observed UTC instant or `generated::text("lease.owner", native_token).await?`
+for an observed non-secret identifier. Other types are `uuid_v4`, `uuid_v7`
+(canonical strings) and `integer` (i64). Use a stable site per semantic input.
+Repeated samples are consumed in order within their owner and site. Name parallel
+workers separately. Compute derived outputs in application code. Never record
+credentials or keys. A replay build propagates errors without calling the generator.

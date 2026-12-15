@@ -10,6 +10,7 @@ pub const ENABLED: bool = cfg!(brz_replay_timer);
 pub mod cache;
 pub mod clock;
 pub mod context;
+pub mod generated;
 
 pub mod tokio {
     pub mod time;
