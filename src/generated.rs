@@ -17,6 +17,33 @@ pub async fn now(site: &str) -> io::Result<chrono::DateTime<chrono::Utc>> {
     }
 }
 
+/// Wrap a synchronous chrono clock read at the point of use.
+/// Native builds evaluate the expression once. Replay converts the recorded
+/// instant to the same timezone without reading the host clock.
+#[macro_export]
+macro_rules! now {
+    ($site:expr, $read:expr $(,)?) => {
+        $crate::generated::clock_at($site, || $read)
+    };
+}
+
+#[doc(hidden)]
+pub async fn clock_at<T: From<chrono::DateTime<chrono::Utc>>>(
+    site: &str,
+    read: impl FnOnce() -> T,
+) -> io::Result<T> {
+    #[cfg(not(brz_replay_timer))]
+    {
+        let _ = site;
+        Ok(read())
+    }
+    #[cfg(brz_replay_timer)]
+    {
+        let _ = read;
+        now(site).await.map(T::from)
+    }
+}
+
 // A clock read provides an instant. Comparing two machines' readings cannot
 // validate a generator, so Replay never calls the live clock here.
 macro_rules! clock {
@@ -218,6 +245,18 @@ mod transport {
 #[cfg(all(test, not(brz_replay_timer)))]
 #[tokio::test]
 async fn native_calls_the_generator_once() {
+    let mut reads = 0;
+    let instant = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
+    assert_eq!(
+        crate::now!("clock", {
+            reads += 1;
+            instant
+        })
+        .await
+        .unwrap(),
+        instant
+    );
+    assert_eq!(reads, 1);
     assert_eq!(unix_seconds("s", || 123).await.unwrap(), 123);
     assert_eq!(unix_millis("ms", || 123456).await.unwrap(), 123456);
     assert_eq!(unix_micros("us", || 123456789).await.unwrap(), 123456789);
@@ -238,6 +277,16 @@ async fn native_calls_the_generator_once() {
 #[cfg(all(test, brz_replay_timer, unix))]
 #[tokio::test]
 async fn replay_cannot_fall_back_when_context_is_missing() {
+    let mut reads = 0;
+    assert!(
+        crate::now!("clock", {
+            reads += 1;
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(reads, 0);
     assert!(
         unix_seconds_f64("example", || panic!("must not read clock"))
             .await
